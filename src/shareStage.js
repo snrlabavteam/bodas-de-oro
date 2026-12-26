@@ -343,13 +343,32 @@ function stampBanner(blankImg, label) {
 }
 
 function computeSlots(n) {
-  const shoreX = [255,1025,365,915,180,1100,425,855,305,975];
-  const beachX = [305,975,195,1085,425,855,250,1030,365,915,505,775,580,700];
-  const q = n <= 4 ? 0 : Math.floor((n - 2) * 0.42);
+  if (n <= 0) return [];
+  const shoreX = [235,1045,345,935,175,1105,395,885];
+  const q = n <= 10 ? 0 : Math.min(shoreX.length, Math.floor((n - 9) * 0.4));
+  const bc = n - q;
+  const items = [];
+  if (bc === 1) items.push({x:640, idx:0});
+  else if (bc === 2) items.push({x:474, idx:0}, {x:806, idx:1});
+  else {
+    const m = bc === 3 ? 290 : bc === 4 ? 225 : bc <= 6 ? 185 : 160;
+    const sp = 1280 - m * 2;
+    for (let j = 0; j < bc; j++) {
+      const bx = m + (j / (bc - 1)) * sp + (bc > 4 ? ((j % 3) - 1) * 10 : 0);
+      items.push({x:Math.round(bx), idx:j});
+    }
+  }
+  const ord = [...items].sort((a,b) => {
+    const da = Math.abs(a.x - 640), db = Math.abs(b.x - 640);
+    return Math.abs(da - db) > 4 ? da - db : a.x - b.x;
+  });
   return Array.from({length:n}, (_,i) => {
-    if (i < q) { const s = i % shoreX.length; return {plane:'shore', x:shoreX[s], y:556+(s%3)*12, sf:0.68+(s%2)*0.05}; }
-    const f = (i - q) % beachX.length, bx = beachX[f], near = Math.abs(bx - 640) < 165, by = near ? 702 : 648 + (f%3)*20;
-    return {plane:'beach', x:bx, y:by, sf:0.94 + ((by-640)/70)*0.14};
+    if (i < q) { const s = i % shoreX.length; return {plane:'shore', x:shoreX[s], y:558+(s%3)*11, sf:0.68+(s%2)*0.05}; }
+    const {x:bx, idx} = ord[i - q];
+    const ro = (idx % 2) * 22 + (idx % 3 === 1 ? 6 : 0);
+    const cn = (bx - 640) / 250;
+    const by = Math.min(712, 666 + ro + Math.round(18 * Math.exp(-cn * cn)));
+    return {plane:'beach', x:bx, y:by, sf:0.9 + ((by - 666) / 50) * 0.1};
   });
 }
 

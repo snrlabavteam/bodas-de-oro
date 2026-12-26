@@ -247,42 +247,64 @@ function buildHandmadeBalconyBannerTexture(blankBannerImg, protagonistNames) {
 }
 
 /**
- * Ubica a los invitados en dos distancias del eje Z:
- * - Z3 (Orilla del mar, detrás del balcón y las palmeras medias)
- * - Z5 (Arena de la playa, entre el balcón y las grandes palmeras/flores de primer plano)
- * dejando un corredor visual despejado en el centro (X ≈ 640) para que el Balcón con la pareja
- * sea siempre el protagonista indiscutido.
+ * Distribuye a los invitados de forma continua y equilibrada a lo largo de todo el ancho de la playa
+ * (incluyendo el centro frente al balcón) en Z5, sumando profundidad en la orilla del mar (Z3)
+ * cuando ya hay una buena multitud adelante.
  */
 function computeDancerSlots(totalCount) {
-  const shoreX = [255, 1025, 365, 915, 180, 1100, 425, 855, 305, 975]
-  // Primeras posiciones bien protagonistas en la arena delantera flanqueando el balcón
-  const beachX = [305, 975, 195, 1085, 425, 855, 250, 1030, 365, 915, 505, 775, 580, 700]
+  if (totalCount <= 0) return []
+
+  const shoreX = [235, 1045, 345, 935, 175, 1105, 395, 885]
+  const shoreQuota =
+    totalCount <= 10 ? 0 : Math.min(shoreX.length, Math.floor((totalCount - 9) * 0.4))
+  const beachCount = totalCount - shoreQuota
+
+  const beachItems = []
+  if (beachCount === 1) {
+    beachItems.push({ x: Math.round(STAGE_W / 2), spatialIdx: 0 })
+  } else if (beachCount === 2) {
+    beachItems.push(
+      { x: Math.round(STAGE_W * 0.37), spatialIdx: 0 },
+      { x: Math.round(STAGE_W * 0.63), spatialIdx: 1 }
+    )
+  } else {
+    const margin = beachCount === 3 ? 290 : beachCount === 4 ? 225 : beachCount <= 6 ? 185 : 160
+    const span = STAGE_W - margin * 2
+    for (let j = 0; j < beachCount; j++) {
+      const baseX = margin + (j / (beachCount - 1)) * span
+      const jitter = beachCount > 4 ? ((j % 3) - 1) * 10 : 0
+      beachItems.push({ x: Math.round(baseX + jitter), spatialIdx: j })
+    }
+  }
+
+  // Asignar de centro hacia afuera alternando lados, manteniendo la cobertura uniforme en toda la playa
+  const orderedBeach = [...beachItems].sort((a, b) => {
+    const da = Math.abs(a.x - STAGE_W / 2)
+    const db = Math.abs(b.x - STAGE_W / 2)
+    return Math.abs(da - db) > 4 ? da - db : a.x - b.x
+  })
 
   const slots = []
-  // Las primeras 4 personas entran directo adelante en la arena para lucirse en grande;
-  // a partir de la 5ta empiezan a poblar también la orilla del mar (Z3) creando profundidad.
-  const shoreQuota = totalCount <= 4 ? 0 : Math.floor((totalCount - 2) * 0.42)
-
   for (let i = 0; i < totalCount; i++) {
     if (i < shoreQuota) {
       const sIdx = i % shoreX.length
       slots.push({
         plane: 'shore',
         x: shoreX[sIdx],
-        y: 556 + (sIdx % 3) * 12,
+        y: 558 + (sIdx % 3) * 11,
         scaleFactor: 0.68 + (sIdx % 2) * 0.05
       })
     } else {
-      const fIdx = (i - shoreQuota) % beachX.length
-      const bx = beachX[fIdx]
-      const nearCenter = Math.abs(bx - STAGE_W / 2) < 165
-      const by = nearCenter ? 702 : 648 + (fIdx % 3) * 20
-      const depthT = (by - 640) / 70
+      const { x: bx, spatialIdx } = orderedBeach[i - shoreQuota]
+      const rowOffset = (spatialIdx % 2) * 22 + (spatialIdx % 3 === 1 ? 6 : 0)
+      const centerNorm = (bx - STAGE_W / 2) / 250
+      const centerArc = Math.round(18 * Math.exp(-centerNorm * centerNorm))
+      const by = Math.min(712, 666 + rowOffset + centerArc)
       slots.push({
         plane: 'beach',
         x: bx,
         y: by,
-        scaleFactor: 0.94 + depthT * 0.14
+        scaleFactor: 0.9 + ((by - 666) / 50) * 0.1
       })
     }
   }
