@@ -30,7 +30,7 @@ const POSE_PAUSE_MS = 520
 const GESTURE_HOLD_MS = 550
 const INSTRUCT_IDLE_TIMEOUT_MS = 12000
 const MOTION_REOPEN_COOLDOWN_MS = 3500
-const CONTROLS_HIDE_DELAY_MS = 3500
+const CONTROLS_HIDE_DELAY_MS = 2400
 
 function wait(ms) {
   return new Promise(resolve => setTimeout(resolve, ms))
@@ -73,6 +73,7 @@ export default function App() {
   const boothPhaseRef = useRef('idle')
   const uiModalOpenRef = useRef(false)
   const controlsVisibleRef = useRef(false)
+  const controlsHoverRef = useRef(false)
   const lastMotionAtRef = useRef(0)
   const motionCooldownUntilRef = useRef(0)
   const motionPrevFrameRef = useRef(null)
@@ -280,35 +281,60 @@ export default function App() {
     return () => window.removeEventListener('resize', onResize)
   }, [])
 
-  // Mostrar botón flotante discreto con throttling para no interferir con sliders ni inputs
+  useEffect(() => {
+    if (!menuOpen) {
+      controlsHoverRef.current = false
+    }
+  }, [menuOpen])
+
+  // Mostrar botón flotante discreto únicamente cuando se mueve físicamente el mouse
   useEffect(() => {
     const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement))
     document.addEventListener('fullscreenchange', onFsChange)
 
     let hideTimer = null
     let lastRevealAt = 0
+    let lastMouseX = null
+    let lastMouseY = null
 
-    const revealControls = () => {
-      if (uiModalOpenRef.current) return
-      const now = performance.now()
-      if (controlsVisibleRef.current && now - lastRevealAt < 450) return
-      lastRevealAt = now
-      if (!controlsVisibleRef.current) setControlsVisible(true)
+    const scheduleHide = () => {
       if (hideTimer) clearTimeout(hideTimer)
       hideTimer = setTimeout(() => {
+        if (controlsHoverRef.current) {
+          scheduleHide()
+          return
+        }
         setControlsVisible(false)
       }, CONTROLS_HIDE_DELAY_MS)
+    }
+
+    const onMouseMove = e => {
+      if (uiModalOpenRef.current) return
+      if (lastMouseX === null || lastMouseY === null) {
+        lastMouseX = e.clientX
+        lastMouseY = e.clientY
+        return
+      }
+      const dx = e.clientX - lastMouseX
+      const dy = e.clientY - lastMouseY
+      // Ignorar eventos mousemove sintéticos del navegador cuando el cursor está quieto
+      if (dx * dx + dy * dy < 9) return
+      lastMouseX = e.clientX
+      lastMouseY = e.clientY
+
+      const now = performance.now()
+      if (controlsVisibleRef.current && now - lastRevealAt < 350) return
+      lastRevealAt = now
+      if (!controlsVisibleRef.current) setControlsVisible(true)
+      scheduleHide()
     }
 
     const onKeyDown = e => {
       const tag = e.target?.tagName
       const isTyping =
         tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable
-      if (!isTyping) {
-        revealControls()
-        if (e.key === 'f' || e.key === 'F') {
-          toggleFullscreen()
-        }
+      if (!isTyping && (e.key === 'f' || e.key === 'F')) {
+        toggleFullscreen()
       }
       if (e.key === 'Escape') {
         setMenuOpen(false)
@@ -317,15 +343,13 @@ export default function App() {
       }
     }
 
-    window.addEventListener('mousemove', revealControls, { passive: true })
-    window.addEventListener('pointerdown', revealControls, { passive: true })
+    window.addEventListener('mousemove', onMouseMove, { passive: true })
     window.addEventListener('keydown', onKeyDown)
 
     return () => {
       if (hideTimer) clearTimeout(hideTimer)
       document.removeEventListener('fullscreenchange', onFsChange)
-      window.removeEventListener('mousemove', revealControls)
-      window.removeEventListener('pointerdown', revealControls)
+      window.removeEventListener('mousemove', onMouseMove)
       window.removeEventListener('keydown', onKeyDown)
     }
   }, [exportBusy])
@@ -950,10 +974,18 @@ export default function App() {
     }
   }
 
-  const showFloatingButton = controlsVisible || menuOpen || operatorOpen || shareModalOpen
+  const showFloatingButton = (controlsVisible || menuOpen) && !operatorOpen && !shareModalOpen
 
   const renderFloatingControls = () => (
-    <div className={`floating-controls-wrap ${showFloatingButton ? 'visible' : ''}`}>
+    <div
+      className={`floating-controls-wrap ${showFloatingButton ? 'visible' : ''}`}
+      onMouseEnter={() => {
+        controlsHoverRef.current = true
+      }}
+      onMouseLeave={() => {
+        controlsHoverRef.current = false
+      }}
+    >
       <button
         type="button"
         className="discrete-options-btn"
@@ -1000,7 +1032,7 @@ export default function App() {
                     setMenuOpen(false)
                   }}
                 >
-                  📐 Abrir / Acomodar Ventana de Cámara
+                  📷 Abrir Ventana de Cámara
                 </button>
               )}
               <button
@@ -1485,7 +1517,7 @@ export default function App() {
     const width = Math.round(
       Math.max(minW, Math.min(maxW, bw ? bw.widthRatio * vw : Math.min(740, vw * 0.84)))
     )
-    const estH = Math.round(width * (9 / 16) + 54)
+    const estH = Math.round(width * (9 / 16) + 16)
     const cx = bw ? bw.cxRatio * vw : vw / 2
     const cy = bw ? bw.cyRatio * vh : vh / 2
     const left = Math.round(Math.max(8, Math.min(vw - width - 8, cx - width / 2)))
@@ -1507,6 +1539,7 @@ export default function App() {
     const startY = e.clientY
 
     interactingWindowRef.current = true
+    boothModalRef.current?.classList.add('is-dragging')
     lastMotionAtRef.current = performance.now()
 
     const onMove = ev => {
@@ -1527,6 +1560,7 @@ export default function App() {
 
     const onUp = () => {
       interactingWindowRef.current = false
+      boothModalRef.current?.classList.remove('is-dragging')
       lastMotionAtRef.current = performance.now()
       window.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerup', onUp)
@@ -1553,6 +1587,7 @@ export default function App() {
     const startY = e.clientY
 
     interactingWindowRef.current = true
+    boothModalRef.current?.classList.add('is-dragging')
     lastMotionAtRef.current = performance.now()
 
     const onMove = ev => {
@@ -1566,7 +1601,7 @@ export default function App() {
       const deltaW = hasH && hasV ? (Math.abs(dwH) > Math.abs(dwV) ? dwH : dwV) : hasH ? dwH : dwV
 
       const nextW = Math.round(Math.max(minW, Math.min(maxW, origW + deltaW)))
-      const nextH = Math.round(nextW * (9 / 16) + 54)
+      const nextH = Math.round(nextW * (9 / 16) + 16)
 
       let nextLeft = dir.includes('w') ? origRight - nextW : origLeft
       let nextTop = dir.includes('n') ? origBottom - nextH : origTop
@@ -1584,6 +1619,7 @@ export default function App() {
 
     const onUp = () => {
       interactingWindowRef.current = false
+      boothModalRef.current?.classList.remove('is-dragging')
       lastMotionAtRef.current = performance.now()
       window.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerup', onUp)
@@ -1649,28 +1685,26 @@ export default function App() {
           >
             {showModal && (
               <>
-                <div
-                  className="booth-window-titlebar"
-                  onPointerDown={startBoothDrag}
-                  title="Arrastrá con el mouse para mover esta ventana"
-                >
-                  <span className="booth-drag-label">⠿ Mover ventana · Estirá bordes para tamaño</span>
+                <div className="booth-window-hoverbar" onPointerDown={startBoothDrag}>
+                  <span className="booth-drag-grip" aria-hidden="true">
+                    ⠿
+                  </span>
                   <div className="booth-window-btns">
                     {settings.boothWindow && (
                       <button
                         type="button"
-                        className="win-mini-btn"
-                        title="Volver al tamaño y posición central original"
+                        className="win-icon-btn"
+                        aria-label="Centrar"
                         onClick={() => updateSetting({ boothWindow: null })}
                       >
-                        ↺ Centrar
+                        ↺
                       </button>
                     )}
                     {!isCapturing && (
                       <button
                         type="button"
-                        className="win-mini-btn"
-                        title="Cerrar ventana"
+                        className="win-icon-btn"
+                        aria-label="Cerrar"
                         onClick={() => {
                           motionCooldownUntilRef.current = performance.now() + 3000
                           setBoothPhase('idle')
@@ -1682,18 +1716,14 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Bordes y esquinas interactivas para achicar o agrandar con el mouse */}
+                <div className="resize-handle edge-n" onPointerDown={e => startBoothResize(e, 'n')} />
                 <div className="resize-handle edge-w" onPointerDown={e => startBoothResize(e, 'w')} />
                 <div className="resize-handle edge-e" onPointerDown={e => startBoothResize(e, 'e')} />
                 <div className="resize-handle edge-s" onPointerDown={e => startBoothResize(e, 's')} />
                 <div className="resize-handle corner-nw" onPointerDown={e => startBoothResize(e, 'nw')} />
                 <div className="resize-handle corner-ne" onPointerDown={e => startBoothResize(e, 'ne')} />
                 <div className="resize-handle corner-sw" onPointerDown={e => startBoothResize(e, 'sw')} />
-                <div
-                  className="resize-handle corner-se"
-                  title="Arrastrá para achicar o agrandar"
-                  onPointerDown={e => startBoothResize(e, 'se')}
-                />
+                <div className="resize-handle corner-se" onPointerDown={e => startBoothResize(e, 'se')} />
               </>
             )}
             <div
@@ -1730,16 +1760,6 @@ export default function App() {
                       disabled={!cameraActive || isCapturing}
                     >
                       O disparar manualmente
-                    </button>
-                    <button
-                      type="button"
-                      className="ghost-close-btn"
-                      onClick={() => {
-                        motionCooldownUntilRef.current = performance.now() + 3000
-                        setBoothPhase('idle')
-                      }}
-                    >
-                      Cerrar
                     </button>
                   </div>
                 </div>
